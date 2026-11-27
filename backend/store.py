@@ -60,8 +60,8 @@ CREATE TABLE IF NOT EXISTS briefings (
     generator TEXT NOT NULL,
     body TEXT NOT NULL
 );
--- Append-only audit trail of analyst decisions: rows are never updated or deleted
--- (except by an explicit full reset of the demo data).
+-- Append-only audit trail of analyst decisions: triggers block update, delete and replace,
+-- and a demo reset keeps the rows (so incident_id may point at a cleared incident).
 CREATE TABLE IF NOT EXISTS decisions (
     id TEXT PRIMARY KEY,
     incident_id TEXT NOT NULL REFERENCES incidents(id),
@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS decisions (
     decided_at TEXT NOT NULL
 );
 CREATE TRIGGER IF NOT EXISTS decisions_no_update BEFORE UPDATE ON decisions
+BEGIN SELECT RAISE(ABORT, 'decisions are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS decisions_no_delete BEFORE DELETE ON decisions
+BEGIN SELECT RAISE(ABORT, 'decisions are append-only'); END;
+-- INSERT OR REPLACE removes the old row without firing the delete trigger.
+CREATE TRIGGER IF NOT EXISTS decisions_no_replace BEFORE INSERT ON decisions
+WHEN EXISTS (SELECT 1 FROM decisions WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'decisions are append-only'); END;
 CREATE INDEX IF NOT EXISTS events_observed ON events(observed_at);
 CREATE INDEX IF NOT EXISTS events_key ON events(category, correlation_key);
@@ -126,8 +132,10 @@ def init_db() -> None:
 
 
 def reset_db() -> None:
+    """Clear the demo data. The audit log stays."""
     with connect() as conn:
-        conn.execute("DELETE FROM decisions")
+        # Kept decisions still reference the incidents being cleared.
+        conn.execute("PRAGMA foreign_keys = OFF")
         conn.execute("DELETE FROM briefings")
         conn.execute("DELETE FROM events")
         conn.execute("DELETE FROM incidents")

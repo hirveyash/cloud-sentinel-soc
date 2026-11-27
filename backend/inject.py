@@ -235,7 +235,7 @@ def main() -> int:
     try:
         if args.scenario == "reset":
             post(args.api, "/api/admin/reset", None)
-            print("All events and incidents cleared.")
+            print("All events and incidents cleared. The audit log is kept.")
         else:
             names = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
             run(args.api, names, args.delay)

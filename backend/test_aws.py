@@ -14,7 +14,7 @@ from moto.server import ThreadedMotoServer
 import aws_poller
 import aws_seed
 import store
-from schemas import EventIn, IngestRequest
+from schemas import DecisionIn, EventIn, IngestRequest
 
 
 def event(**kw):
@@ -77,6 +77,29 @@ class BackendTest(TempDb):
         with mock.patch("store.time.monotonic", return_value=145.1):
             aws = store.summary()["providers"]["aws"]
             self.assertEqual((aws["connected"], aws["mode"]), (False, None))
+
+
+class AuditTest(TempDb):
+    def setUp(self):
+        super().setUp()
+        self.incident = store.ingest([event()], "poll").incident_ids[0]
+        store.record_decision(self.incident, DecisionIn(action="investigate", comment="looking into it now",
+                                                     analyst="Analyst"))
+
+    def test_decisions_cannot_be_changed_or_removed(self):
+        for sql in ("DELETE FROM decisions", "UPDATE decisions SET analyst = 'x'",
+                    "INSERT OR REPLACE INTO decisions SELECT * FROM decisions"):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"), store.connect() as conn:
+                conn.execute(sql)
+        self.assertEqual(len(store.list_decisions()), 1)
+
+    def test_reset_keeps_the_audit_log(self):
+        before = store.list_decisions()
+        store.reset_db()
+        store.reset_db()
+        self.assertEqual(store.list_decisions(), before)
+        self.assertEqual((store.list_events(10), store.list_incidents(False)), ([], []))
+        self.assertEqual(store.ingest([event()], "poll").accepted, 1)
 
 
 class ConvertTest(unittest.TestCase):

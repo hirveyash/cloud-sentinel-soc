@@ -153,7 +153,7 @@ stateDiagram-v2
 
 ### 5. Audit trail
 
-The `decisions` table is append-only: a SQLite trigger aborts any `UPDATE`. Each row records the analyst, action, justification, the **status before and after**, and **which briefing was on screen** (LLM model and time, or rule-based). That makes it possible to review afterwards where analysts followed or overrode the AI's advice.
+The `decisions` table is append-only: SQLite triggers abort any `UPDATE`, `DELETE` or replacement of a row, and a demo reset keeps it. This guards against changes through SQL, not against someone who can edit the database file or drop the triggers. Each row records the analyst, action, justification, the **status before and after**, and **which briefing was on screen** (LLM model and time, or rule-based). That makes it possible to review afterwards where analysts followed or overrode the AI's advice.
 
 ---
 
@@ -164,7 +164,7 @@ The `decisions` table is append-only: a SQLite trigger aborts any `UPDATE`. Each
 | **Data leaving the environment** | All AI inference runs locally through Ollama. No cloud LLM API and no telemetry |
 | **AI overreach** | The model only advises. Status changes need a human decision, and playbook steps are never executed automatically |
 | **Hallucinated evidence** | Evidence-only prompt, a JSON schema enforced at generation and validated after, a fixed ATT&CK mapping, and a labelled rule-based fallback |
-| **Audit tampering** | An append-only `decisions` table enforced by a database trigger, with before and after status recorded per decision |
+| **Audit tampering** | An append-only `decisions` table enforced by database triggers, with before and after status recorded per decision |
 | **Race conditions** | Decisions take the write lock up front with `BEGIN IMMEDIATE` |
 | **Input abuse** | Pydantic validation on every request: enums, length limits, and 1–500 events per ingest batch |
 | **Cross-origin access** | CORS allows only the local frontend origins |
@@ -235,7 +235,7 @@ With the backend running, push synthetic attack findings from a third terminal:
 cd backend
 python inject.py all          # or one scenario below
 python inject.py all --delay 1   # slower, so the dashboard fills visibly
-python inject.py reset        # clear everything before a presentation
+python inject.py reset        # clear events and incidents before a presentation (audit log stays)
 ```
 
 | Scenario | What it simulates | Clouds | What you should see |
@@ -281,7 +281,7 @@ Tests: `.venv\Scripts\python.exe -m unittest test_aws`
 | POST | `/api/incidents/{id}/decisions` | Analyst decision `{action: investigate \| keep_open \| resolve, comment, analyst}`. The only way status changes |
 | GET | `/api/incidents/{id}/decisions` | Decision history for one incident |
 | GET | `/api/audit` | Every decision, newest first |
-| POST | `/api/admin/reset` | Clear all data (demo use) |
+| POST | `/api/admin/reset` | Clear events, incidents and briefings; the audit log stays (demo use) |
 
 ---
 

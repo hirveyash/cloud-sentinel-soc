@@ -12,6 +12,7 @@ from typing import Callable
 import boto3
 import botocore.session
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError
 
 from inject import post
 from schemas import EventIn
@@ -116,7 +117,10 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
     mode = "live" if args.real else "simulated"
-    client = make_client(args.real)
+    try:
+        client = make_client(args.real)
+    except BotoCoreError as exc:  # no region, unknown profile
+        parser.error(f"cannot create the AWS client: {exc}")
     log.info("Polling %s every %s s. Ctrl+C stops.", "REAL AWS" if args.real else SIM_ENDPOINT, INTERVAL)
     try:
         while True:

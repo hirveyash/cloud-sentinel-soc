@@ -1,4 +1,8 @@
+import io
 import logging
+import os
+import socket
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +40,25 @@ class BackendTest(TempDb):
         again = store.ingest([event()], "poll")
         self.assertEqual((again.accepted, again.incidents_updated), (0, 0))
         self.assertEqual(len(store.list_events(10)), 1)
+
+    def test_database_rejects_duplicate_native_id(self):
+        # The index, not a prior SELECT, is what holds when two pollers write at once.
+        store.ingest([event()], "poll")
+        with self.assertRaises(sqlite3.IntegrityError), store.connect() as conn:
+            conn.execute("INSERT INTO events SELECT 'copy', provider, source, category, severity, title,"
+                         " description, resource, region, actor_ip, native_id, correlation_key, observed_at,"
+                         " ingested_at, channel, incident_id, raw FROM events")
+
+    def test_old_duplicates_do_not_block_startup(self):
+        store.ingest([event()], "poll")
+        with store.connect() as conn:
+            conn.execute("DROP INDEX events_native")
+            conn.execute("INSERT INTO events SELECT 'copy', provider, source, category, severity, title,"
+                         " description, resource, region, actor_ip, native_id, correlation_key, observed_at,"
+                         " ingested_at, channel, incident_id, raw FROM events")
+        store.init_db()
+        self.assertEqual(sorted(e.native_id or "" for e in store.list_events(10)), ["", "f-1"])
+        self.assertEqual(store.ingest([event()], "poll").accepted, 0)
 
     def test_events_without_native_id_are_all_kept(self):
         store.ingest([event(native_id=None), event(native_id=None)], "injection")
@@ -90,12 +113,13 @@ logging.getLogger("werkzeug").setLevel(logging.ERROR)  # Moto's per-request log
 class PollTest(TempDb):
     def setUp(self):
         super().setUp()
-        self.server = ThreadedMotoServer(ip_address="127.0.0.1", port=5055, verbose=False)
+        self.server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
         self.server.start()
         self.addCleanup(self.server.stop)
         # Moto state is process-global and survives server restarts.
-        urlopen(Request("http://127.0.0.1:5055/moto-api/reset", method="POST"))
-        self.client = aws_poller.make_client(endpoint="http://127.0.0.1:5055")
+        url = "http://127.0.0.1:%s" % self.server.get_host_and_port()[1]
+        urlopen(Request(url + "/moto-api/reset", method="POST"))
+        self.client = aws_poller.make_client(endpoint=url)
         aws_seed.seed(self.client)
         self.statuses = []
 
@@ -128,9 +152,11 @@ class PollTest(TempDb):
         self.assertIn("extra-0", logs.output[0])
 
     def test_simulator_down_sends_no_status(self):
-        dead = aws_poller.make_client(endpoint="http://127.0.0.1:5056")
-        with self.assertRaises(Exception) as caught:
-            aws_poller.poll_once(dead, self.send)
+        with socket.socket() as held:  # bound but not listening: nothing else can answer here
+            held.bind(("127.0.0.1", 0))
+            dead = aws_poller.make_client(endpoint="http://127.0.0.1:%s" % held.getsockname()[1])
+            with self.assertRaises(Exception) as caught:
+                aws_poller.poll_once(dead, self.send)
         self.assertIn("EndpointConnectionError", type(caught.exception).__name__)
         self.assertEqual(self.statuses, [])
 
@@ -146,6 +172,14 @@ class ClientTest(unittest.TestCase):
         for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
             with mock.patch.dict("os.environ", {name: "no-such-profile"}):
                 self.assertEqual(aws_poller.make_client().meta.endpoint_url, "http://127.0.0.1:5000")
+
+    def test_real_mode_without_region_exits_cleanly(self):
+        env = {"AWS_CONFIG_FILE": os.devnull, "AWS_SHARED_CREDENTIALS_FILE": os.devnull}
+        with mock.patch.dict("os.environ", env, clear=True), mock.patch("sys.argv", ["aws_poller.py", "--real"]),                 mock.patch("boto3.DEFAULT_SESSION", None), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit) as caught:
+                aws_poller.main()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("region", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -80,6 +80,10 @@ CREATE TRIGGER IF NOT EXISTS decisions_no_update BEFORE UPDATE ON decisions
 BEGIN SELECT RAISE(ABORT, 'decisions are append-only'); END;
 CREATE INDEX IF NOT EXISTS events_observed ON events(observed_at);
 CREATE INDEX IF NOT EXISTS events_key ON events(category, correlation_key);
+-- Older databases may hold duplicates: keep every row, but only the first keeps its native_id.
+UPDATE events SET native_id = NULL WHERE native_id IS NOT NULL AND rowid NOT IN
+    (SELECT MIN(rowid) FROM events WHERE native_id IS NOT NULL GROUP BY provider, native_id);
+CREATE UNIQUE INDEX IF NOT EXISTS events_native ON events(provider, native_id);
 """
 
 CATEGORY_LABELS = {
@@ -166,20 +170,16 @@ def ingest(events: list[EventIn], channel: str) -> IngestResult:
         for event in events:
             # Pollers re-read the same findings. shortcut: later changes to a stored finding
             # are ignored; update in place when severity or status changes matter.
-            if event.native_id and conn.execute(
-                "SELECT 1 FROM events WHERE provider = ? AND native_id = ?", (event.provider, event.native_id)
-            ).fetchone():
-                continue
-            accepted += 1
             event_id = str(uuid.uuid4())
             key = correlation_key(event)
             observed = event.observed_at or now()
             ingested = now()
 
-            conn.execute(
+            inserted = conn.execute(
                 """INSERT INTO events (id, provider, source, category, severity, title, description,
                    resource, region, actor_ip, native_id, correlation_key, observed_at, ingested_at,
-                   channel, incident_id, raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)""",
+                   channel, incident_id, raw) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)
+                   ON CONFLICT (provider, native_id) DO NOTHING""",
                 (
                     event_id, event.provider, event.source, event.category, event.severity,
                     event.title, event.description, event.resource, event.region, event.actor_ip,
@@ -187,6 +187,9 @@ def ingest(events: list[EventIn], channel: str) -> IngestResult:
                     json.dumps(event.raw),
                 ),
             )
+            if not inserted.rowcount:
+                continue
+            accepted += 1
 
             incident = conn.execute(
                 """SELECT * FROM incidents WHERE category = ? AND correlation_key = ?

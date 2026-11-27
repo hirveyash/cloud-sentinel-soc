@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,9 @@ DB_PATH = Path(__file__).parent / "data" / "sentinel.db"
 CORRELATION_WINDOW = timedelta(minutes=60)  # attach to an incident seen this recently
 BURST_WINDOW = timedelta(minutes=10)  # low/medium events escalate if this many arrive...
 BURST_THRESHOLD = 5  # ...within the burst window
+
+FEED_TTL = 45  # seconds a poller's last success keeps its provider "connected"
+_feeds: dict[str, tuple[str, float]] = {}  # provider -> (mode, time.monotonic()); gone on restart
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS incidents (
@@ -125,6 +129,10 @@ def reset_db() -> None:
         conn.execute("DELETE FROM incidents")
 
 
+def report_feed(provider: str, mode: str) -> None:
+    _feeds[provider] = (mode, time.monotonic())
+
+
 def correlation_key(event: EventIn) -> str:
     # The same attacker IP across clouds is the strongest multi-cloud signal;
     # without one, findings correlate on the resource they concern.
@@ -152,9 +160,17 @@ def _incident_title(category: str, key: str, providers: list[str], seed_title: s
 
 def ingest(events: list[EventIn], channel: str) -> IngestResult:
     created, updated = set(), set()
+    accepted = 0
 
     with connect() as conn:
         for event in events:
+            # Pollers re-read the same findings. shortcut: later changes to a stored finding
+            # are ignored; update in place when severity or status changes matter.
+            if event.native_id and conn.execute(
+                "SELECT 1 FROM events WHERE provider = ? AND native_id = ?", (event.provider, event.native_id)
+            ).fetchone():
+                continue
+            accepted += 1
             event_id = str(uuid.uuid4())
             key = correlation_key(event)
             observed = event.observed_at or now()
@@ -201,7 +217,7 @@ def ingest(events: list[EventIn], channel: str) -> IngestResult:
                 created.add(incident_id)
 
     return IngestResult(
-        accepted=len(events),
+        accepted=accepted,
         incidents_created=len(created),
         incidents_updated=len(updated),
         incident_ids=sorted(created | updated),
@@ -385,10 +401,13 @@ def summary() -> dict:
             channel = None
             if row["any_events"]:
                 channel = "poll" if row["polled"] else "injection"
+            mode, seen = _feeds.get(provider, (None, 0.0))
+            connected = mode is not None and time.monotonic() - seen <= FEED_TTL
             providers[provider] = {
                 "events_24h": row["n"],
                 "last_event_at": row["last"],
-                "connected": False,
+                "connected": connected,
+                "mode": mode if connected else None,
                 "channel": channel,
             }
         awaiting = conn.execute("SELECT COUNT(*) FROM incidents WHERE status = 'new'").fetchone()[0]

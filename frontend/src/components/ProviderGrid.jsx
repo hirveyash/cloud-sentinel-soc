@@ -1,15 +1,14 @@
 import { formatClock } from '../api'
 import { PROVIDERS } from '../providers'
 
-const FEED_LABEL = { poll: 'Connected', injection: 'Demo feed' }
-
 // providers is null when the backend can't vouch for its numbers.
 export default function ProviderGrid({ providers }) {
   return (
     <section aria-label="Events by cloud provider" className="grid border border-rule md:grid-cols-3">
       {PROVIDERS.map((p) => {
         const info = providers?.[p.id]
-        const tag = info?.connected ? 'Connected' : (FEED_LABEL[info?.channel] ?? 'Not connected')
+        let tag = info?.channel === 'injection' ? 'Demo feed' : 'Not connected'
+        if (info?.connected) tag = info.mode === 'simulated' ? 'Simulator' : 'Connected'
 
         return (
           <article

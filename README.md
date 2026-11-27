@@ -244,6 +244,25 @@ python inject.py reset        # clear everything before a presentation
 | `brute-force` | RDP brute force on an Azure jump host, then the same IP on GCP SSH | Azure → GCP | A **Multi-cloud** incident correlated on `203.0.113.47` |
 | `misconfig` | Public GCP bucket, public S3 bucket, Azure public blob access | GCP, AWS, Azure | Separate misconfiguration incidents (T1530) |
 
+### 5. Poll a simulated AWS Security Hub (optional)
+
+[Moto](https://docs.getmoto.org/) stands in for AWS on your machine: no account, no cost. With the backend
+running, start the simulator in one terminal and load and poll it from another (PowerShell):
+
+```powershell
+cd backend
+.venv\Scripts\moto_server.exe -p 5000     # terminal A
+.venv\Scripts\python.exe aws_seed.py      # terminal B, once per Moto start
+.venv\Scripts\python.exe aws_poller.py    # terminal B, every 15 s until Ctrl+C
+```
+
+The AWS card reads **Simulator** while polls succeed and **Not connected** after 45 s without one.
+Moto stores findings but detects nothing, keeps them only in memory and ignores `get_findings` filters.
+Findings already stored are skipped, so later changes to them are not picked up.
+`aws_poller.py --real` reads a real account with your normal AWS credentials; that path is untested.
+
+Tests: `.venv\Scripts\python.exe -m unittest test_aws`
+
 ---
 
 ## API
@@ -252,8 +271,9 @@ python inject.py reset        # clear everything before a presentation
 |--------|------|---------|
 | GET | `/api/health` | Liveness |
 | GET | `/api/summary` | Per-provider 24 h counts, incidents awaiting clearance |
+| POST | `/api/providers/{provider}/status` | A poller reports a successful poll `{mode: simulated \| live}` |
 | GET | `/api/events?limit=50` | Newest normalized events |
-| POST | `/api/events` | Ingest `{channel, events: [...]}` (injection scripts, later cloud pollers) |
+| POST | `/api/events` | Ingest `{channel, events: [...]}` (injection scripts, pollers). A repeated provider `native_id` is skipped |
 | GET | `/api/incidents?include_resolved=false` | Incidents, awaiting clearance first, then by severity |
 | GET | `/api/incidents/{id}` | One incident with its events |
 | GET | `/api/incidents/{id}/briefing?refresh=false` | Briefing. `state` is `ready`, `updating` or `generating` (poll until `ready`) |
@@ -276,6 +296,9 @@ cloud-sentinel-soc/
 │   ├── llm.py               # Ollama briefings, guardrails, rule-based fallback
 │   ├── briefing_worker.py   # Background briefing queue
 │   ├── inject.py            # Demo attack scenarios (ASFF / SCC / Defender payloads)
+│   ├── aws_seed.py          # Test findings for the local AWS simulator
+│   ├── aws_poller.py        # Security Hub poller (simulator by default)
+│   ├── test_aws.py          # Tests for deduplication, conversion and polling
 │   └── requirements.txt
 └── frontend/
     ├── src/
@@ -300,7 +323,7 @@ cloud-sentinel-soc/
 
 ## Roadmap
 
-- [ ] **Live cloud pollers:** pull findings from AWS Security Hub (Boto3), GCP Security Command Center and Microsoft Defender for Cloud with read-only, least-privilege credentials
+- [ ] **Live cloud pollers:** AWS Security Hub works against a local simulator; still to do: a real AWS account with read-only, least-privilege credentials, GCP Security Command Center and Microsoft Defender for Cloud
 - [ ] **API authentication** and analyst identity, instead of a free-text name
 - [ ] **Automated tests** with pytest for the correlation rules, decision state machine and append-only trigger
 - [ ] **Tamper-evident audit export:** hash-chained decision records

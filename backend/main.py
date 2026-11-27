@@ -14,10 +14,12 @@ from schemas import (
     Decision,
     DecisionIn,
     Event,
+    FeedStatus,
     Incident,
     IncidentDetail,
     IngestRequest,
     IngestResult,
+    Provider,
     Summary,
 )
 
@@ -59,6 +61,12 @@ def health():
 @app.get("/api/summary", response_model=Summary)
 def get_summary():
     return store.summary()
+
+
+@app.post("/api/providers/{provider}/status", status_code=204)
+def feed_status(provider: Provider, body: FeedStatus):
+    """A poller reports that it just read this provider successfully."""
+    store.report_feed(provider, body.mode)
 
 
 @app.get("/api/events", response_model=list[Event])

@@ -17,6 +17,7 @@ Category = Literal[
 ]
 IncidentStatus = Literal["new", "investigating", "open", "resolved"]
 IngestChannel = Literal["injection", "poll"]
+FeedMode = Literal["simulated", "live"]
 
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
@@ -108,11 +109,16 @@ class Decision(BaseModel):
     decided_at: datetime
 
 
+class FeedStatus(BaseModel):
+    mode: FeedMode
+
+
 class ProviderSummary(BaseModel):
     events_24h: int
     last_event_at: datetime | None
-    # Phase 6 pollers will set this; until then only injected data exists.
+    # True while a poller has reported a successful poll recently.
     connected: bool
+    mode: FeedMode | None
     channel: IngestChannel | None
 
 

@@ -80,11 +80,13 @@ You brief a human analyst on one incident. Rules:
 
 Fields:
 - summary: one full sentence naming the activity, the target and the cloud(s).
-- why_flagged: 2-5 full sentences, each one piece of evidence and why it matters,
-  e.g. "455 failed RDP sign-ins from 203.0.113.47 hit jump-host-01 within minutes,
-  far above normal admin activity." Never a bare IP, hostname or region.
+- why_flagged: 2-5 full sentences, each one piece of evidence and why it matters.
+  Never a bare IP, hostname or region. Do not state a rate, duration or time span
+  ("within minutes", "in the first minute") unless an event description states it.
 - risk_if_ignored: one or two sentences on the concrete consequence, not a rating.
-- playbook: 3-6 ordered steps, most urgent containment first.
+- playbook: 3-6 ordered steps, most urgent containment first. Take the steps from the
+  vetted list in the incident, naming the real resources and IPs; drop any that do not
+  apply and do not invent other kinds of action.
   reversible=false ONLY when the step destroys or replaces something that cannot be put
   back: rotating or resetting credentials or keys, deleting data or resources, terminating
   instances. Blocking, restricting, scaling, monitoring, reviewing and investigating are
@@ -105,18 +107,20 @@ def _prompt(incident: Incident, events: list[Event]) -> str:
         f"Category: {incident.category}; severity: {incident.severity}; status: {incident.status}",
         f"Providers: {', '.join(incident.providers)}",
         f"Correlated on: {incident.correlation_key}",
-        f"Events: {incident.event_count}; first seen {incident.first_seen.isoformat()}; "
-        f"last seen {incident.last_seen.isoformat()}",
+        f"Events: {incident.event_count}",
     ]
     if technique_id:
         lines.append(f"MITRE ATT&CK technique (fixed, do not change): {technique_id} {technique_name}")
+    lines.append("Vetted response steps for this category:")
+    lines.extend(f"* {a} (reversible={str(rev).lower()})" for a, _, rev in TEMPLATE_PLAYBOOKS.get(incident.category, GENERIC_PLAYBOOK))
     lines.append("")
     lines.append(f"Evidence (up to {MAX_EVENTS} events, oldest first):")
+    # No timestamps: the model turns them into wrong rates and time spans. The UI shows them.
     # Raw payloads are long; include one per distinct finding type to keep the prompt small.
     raw_seen = set()
     for e in events[-MAX_EVENTS:]:
         line = (
-            f"- [{e.observed_at.isoformat()}] {e.provider}/{e.source} {e.severity}: {e.title}. "
+            f"- {e.provider}/{e.source} {e.severity}: {e.title}. "
             f"{e.description} Resource: {e.resource}. Region: {e.region or 'n/a'}. "
             f"Actor IP: {e.actor_ip or 'n/a'}."
         )
@@ -169,6 +173,7 @@ TEMPLATE_PLAYBOOKS = {
     "brute_force": [
         ("Block the source IP at the network security group / firewall on every affected cloud", "Stops further attempts from the correlated actor", True),
         ("Restrict RDP/SSH to a bastion or just-in-time access", "Removes the exposed management port as an entry point", True),
+        ("Isolate any host that reports a successful login", "A successful login after failed attempts means the host may be compromised", True),
         ("Reset credentials for accounts targeted by the attempts", "Invalidates any password the actor may have guessed", False),
         ("Review sign-in and session logs on hosts reporting a successful login", "Determines whether the actor gained access", True),
     ],

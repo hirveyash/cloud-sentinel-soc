@@ -64,6 +64,9 @@ class BackendTest(TempDb):
         store.ingest([event(native_id=None), event(native_id=None)], "injection")
         self.assertEqual(len(store.list_events(10)), 2)
 
+    def test_empty_native_id_is_not_an_id(self):
+        self.assertEqual(store.ingest([event(native_id=""), event(native_id="")], "injection").accepted, 2)
+
     def test_same_id_from_another_provider_is_kept(self):
         self.assertEqual(store.ingest([event(), event(provider="gcp")], "poll").accepted, 2)
 

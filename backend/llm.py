@@ -165,9 +165,9 @@ def _generate_llm(incident: Incident, events: list[Event]) -> BriefingContent:
 
 TEMPLATE_PLAYBOOKS = {
     "ddos": [
-        ("Confirm AWS Shield / WAF mitigation is engaged on the targeted resource", "Verifies automatic protection is absorbing the flood", True),
-        ("Tighten the WAF rate-based rule threshold for the affected listener", "Reduces per-source request volume reaching the origin", True),
-        ("Scale out the target group behind the load balancer", "Preserves availability while mitigation settles", True),
+        ("Confirm the provider's DDoS protection and web firewall are mitigating the attack", "Verifies automatic protection is absorbing the flood", True),
+        ("Tighten the web firewall rate limit on the targeted resource", "Reduces per-source request volume reaching the origin", True),
+        ("Scale out the capacity serving the targeted resource", "Preserves availability while mitigation settles", True),
         ("Open a case with the provider's DDoS response team if errors persist", "Escalates to specialists with network-level visibility", True),
     ],
     "brute_force": [
@@ -178,10 +178,10 @@ TEMPLATE_PLAYBOOKS = {
         ("Review sign-in and session logs on hosts reporting a successful login", "Determines whether the actor gained access", True),
     ],
     "misconfiguration": [
-        ("Remove public access (allUsers / Principal '*' / public blob access) from the resource", "Closes the exposure immediately", True),
-        ("Enable the account-level public access block for storage", "Prevents the same misconfiguration recurring", True),
-        ("Review access logs for anonymous reads during the exposure window", "Determines whether data was actually accessed", True),
-        ("Notify the data owner and record the exposure for compliance review", "Starts any required disclosure process", True),
+        ("Remove the public or overly broad access or setting reported on the resource", "Closes the exposure immediately", True),
+        ("Add an account-level guardrail or policy that blocks this misconfiguration", "Prevents the same misconfiguration recurring", True),
+        ("Review access logs for use of the exposure while it was open", "Determines whether the exposure was actually used", True),
+        ("Notify the resource owner and record the exposure for compliance review", "Starts any required disclosure process", True),
     ],
 }
 GENERIC_PLAYBOOK = [

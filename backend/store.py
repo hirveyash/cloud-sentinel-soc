@@ -176,13 +176,13 @@ def ingest(events: list[EventIn], channel: str) -> IngestResult:
 
     with connect() as conn:
         for event in events:
-            # Pollers re-read the same findings. shortcut: later changes to a stored finding
-            # are ignored; update in place when severity or status changes matter.
             event_id = str(uuid.uuid4())
             key = correlation_key(event)
             observed = event.observed_at or now()
             ingested = now()
 
+            # Pollers re-read the same findings. shortcut: later changes to a stored finding
+            # are ignored; update in place when severity or status changes matter.
             inserted = conn.execute(
                 """INSERT INTO events (id, provider, source, category, severity, title, description,
                    resource, region, actor_ip, native_id, correlation_key, observed_at, ingested_at,
@@ -191,7 +191,7 @@ def ingest(events: list[EventIn], channel: str) -> IngestResult:
                 (
                     event_id, event.provider, event.source, event.category, event.severity,
                     event.title, event.description, event.resource, event.region, event.actor_ip,
-                    event.native_id, key, iso(observed), iso(ingested), channel,
+                    event.native_id or None, key, iso(observed), iso(ingested), channel,
                     json.dumps(event.raw),
                 ),
             )

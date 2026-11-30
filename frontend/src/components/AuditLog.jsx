@@ -28,7 +28,7 @@ export default function AuditLog() {
           Audit log
         </h1>
         <p className="mt-1 max-w-[70ch] text-muted">
-          Every analyst decision, newest first. Entries are append-only: the database rejects edits, so this is the
+          Every analyst decision, newest first. Entries are append-only: the database rejects edits and deletes, so this is the
           complete record of who changed what, why, and which briefing they had in front of them.
         </p>
       </header>

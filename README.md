@@ -54,7 +54,7 @@ Cloud Sentinel is a mini-SIEM that handles all of this on one laptop at zero cos
 graph TB
     subgraph Sources["Finding sources"]
         INJ["inject.py demo scenarios<br/>DDoS · brute force · misconfiguration<br/>native ASFF / SCC / Defender payloads"]
-        POLL["Cloud pollers (planned)<br/>Security Hub · SCC · Defender for Cloud"]
+        POLL["Cloud pollers (tested on simulators)<br/>Security Hub · SCC · Defender for Cloud"]
     end
 
     subgraph Backend["FastAPI backend · port 8000"]
@@ -261,7 +261,26 @@ Moto stores findings but detects nothing, keeps them only in memory and ignores 
 Findings already stored are skipped, so later changes to them are not picked up.
 `aws_poller.py --real` reads a real account with your normal AWS credentials; that path is untested.
 
-Tests: `.venv\Scripts\python.exe -m unittest test_aws`
+### 6. Poll simulated GCP and Azure (optional)
+
+`cloud_sim.py` imitates the two "list findings" calls with made-up data on port 5001. Run each command in
+its own terminal, from `backend`:
+
+```powershell
+.venv\Scripts\python.exe cloud_sim.py       # terminal A
+.venv\Scripts\python.exe gcp_poller.py      # terminal B
+.venv\Scripts\python.exe azure_poller.py    # terminal C
+```
+
+Run `inject.py reset` first for a clean board. The two clouds share an attacker IP, so they form one
+**Multi-cloud** incident.
+
+Real accounts (untested): sign in with `gcloud auth login` or `az login`, then run
+`gcp_poller.py --real --project ID` or `azure_poller.py --real --subscription ID`. Use an identity with
+read-only access to findings. The simulator is written by this project, so passing tests does not show that
+the pollers match the real APIs.
+
+Tests: `.venv\Scripts\python.exe -m unittest`
 
 ---
 
@@ -298,6 +317,11 @@ cloud-sentinel-soc/
 │   ├── inject.py            # Demo attack scenarios (ASFF / SCC / Defender payloads)
 │   ├── aws_seed.py          # Test findings for the local AWS simulator
 │   ├── aws_poller.py        # Security Hub poller (simulator by default)
+│   ├── gcp_poller.py        # Security Command Center poller (simulator by default)
+│   ├── azure_poller.py      # Defender for Cloud poller (simulator by default)
+│   ├── poller.py            # Steps the three pollers share
+│   ├── cloud_sim.py         # Local GCP and Azure stand-in
+│   ├── test_gcp_azure.py    # Tests for the GCP and Azure pollers
 │   ├── test_aws.py          # Tests for deduplication, conversion and polling
 │   └── requirements.txt
 └── frontend/
@@ -323,7 +347,7 @@ cloud-sentinel-soc/
 
 ## Roadmap
 
-- [ ] **Live cloud pollers:** AWS Security Hub works against a local simulator; still to do: a real AWS account with read-only, least-privilege credentials, GCP Security Command Center and Microsoft Defender for Cloud
+- [ ] **Live cloud pollers:** all three work against local simulators; still to do: testing each against a real account with read-only, least-privilege credentials
 - [ ] **API authentication** and analyst identity, instead of a free-text name
 - [ ] **Automated tests** with pytest for the correlation rules, decision state machine and append-only trigger
 - [ ] **Tamper-evident audit export:** hash-chained decision records

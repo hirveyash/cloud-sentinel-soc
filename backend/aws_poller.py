@@ -6,20 +6,18 @@
 
 import argparse
 import logging
-import time
-from typing import Callable
 
 import boto3
 import botocore.session
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError
 
+import poller
 from inject import post
 from schemas import EventIn
 
 SIM_ENDPOINT = "http://127.0.0.1:5000"
 REGION = "us-east-1"
-INTERVAL = 15  # seconds between polls
 
 log = logging.getLogger("aws_poller")
 
@@ -84,29 +82,13 @@ def make_client(real: bool = False, endpoint: str = SIM_ENDPOINT):
         aws_access_key_id="test", aws_secret_access_key="test")
 
 
-def poll_once(client, send: Callable[[str, dict], dict | None], mode: str = "simulated") -> int:
+def poll_once(client, send: poller.Send, mode: str = "simulated") -> int:
     """Read every finding, send the convertible ones, then report success. Returns events stored."""
     # shortcut: re-reads everything each time (get_findings filters are unimplemented in Moto);
     # filter on UpdatedAt when a real account holds thousands of findings.
-    events = []
-    for page in client.get_paginator("get_findings").paginate(PaginationConfig={"PageSize": 100}):
-        for finding in page["Findings"]:
-            try:
-                event = to_event(finding)
-            except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
-                log.warning("Skipped finding %s: %r", finding.get("Id"), exc)
-                continue
-            if event:
-                events.append(event)
-
-    # Oldest first, so correlation sees them in the order they happened.
-    events.sort(key=lambda e: e.observed_at.timestamp())
-    accepted = 0
-    for start in range(0, len(events), 500):
-        batch = [e.model_dump(mode="json") for e in events[start:start + 500]]
-        accepted += send("/api/events", {"channel": "poll", "events": batch})["accepted"]
-    send("/api/providers/aws/status", {"mode": mode})
-    return accepted
+    findings = (f for page in client.get_paginator("get_findings").paginate(PaginationConfig={"PageSize": 100})
+                for f in page["Findings"])
+    return poller.push("aws", poller.convert(findings, to_event, log, "Id"), send, mode)
 
 
 def main() -> None:
@@ -114,24 +96,14 @@ def main() -> None:
     parser.add_argument("--real", action="store_true", help="poll a real AWS account instead of the simulator")
     parser.add_argument("--api", default="http://127.0.0.1:8000")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
     mode = "live" if args.real else "simulated"
     try:
         client = make_client(args.real)
     except BotoCoreError as exc:  # no region, unknown profile
         parser.error(f"cannot create the AWS client: {exc}")
-    log.info("Polling %s every %s s. Ctrl+C stops.", "REAL AWS" if args.real else SIM_ENDPOINT, INTERVAL)
-    try:
-        while True:
-            try:
-                new = poll_once(client, lambda path, body: post(args.api, path, body), mode)
-                log.info("Poll ok, %s new event(s)", new)
-            except Exception as exc:  # keep polling through any outage
-                log.error("Poll failed, retrying: %s", exc)
-            time.sleep(INTERVAL)
-    except KeyboardInterrupt:
-        pass
+    poller.run(log, "REAL AWS" if args.real else SIM_ENDPOINT,
+               lambda: poll_once(client, lambda path, body: post(args.api, path, body), mode))
 
 
 if __name__ == "__main__":
